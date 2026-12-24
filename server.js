@@ -28,7 +28,7 @@ const io = require('socket.io')(http, {
   allowEIO3: true,
   // КРИТИЧНО для Render
   cookie: false,
-  serveClient: false, // Используем CDN для клиентских библиотек
+  serveClient: true,
   path: '/socket.io/',
   connectTimeout: 45000
 });
@@ -38,7 +38,8 @@ const validator = require('validator');
 const xss = require('xss');
 
 // Определение порта для запуска сервера
-const PORT = process.env.PORT || 3030;
+const localDemo = process.argv.includes('--demo');
+const PORT = Number(process.env.PORT || 3030);
 const path = require('path');
 
 // Хранилище активных сокетов (участников)
@@ -54,6 +55,15 @@ app.set("views", path.join(__dirname, "views"));
 // Обслуживание статических файлов
 app.use(express.static(path.join(__dirname, "public")));
 
+// Шаблоны и клиент используют те же версии библиотек, что и npm ci.
+const icons = path.dirname(require.resolve('@fortawesome/fontawesome-free/package.json'));
+for (const dir of ['css', 'webfonts']) {
+  app.use('/icons/' + dir, express.static(path.join(icons, dir)));
+}
+app.get('/simplepeer.min.js', (req, res) => {
+  res.sendFile(require.resolve('simple-peer/simplepeer.min.js'));
+});
+
 // Маршрут для главной страницы
 app.get("/", (req, res) => {
   res.render("index");
@@ -65,23 +75,11 @@ app.get("/healthz", (req, res) => res.status(200).send("ok"));
 // Маршрут для комнат видеоконференций
 app.get("/room/:roomId", (req, res) => {
   const roomId = req.params.roomId;
-  const isPrivate = req.query.private === 'true';
-  const providedPassword = req.query.password;
-
-  // Если комната помечена как приватная и есть пароль
-  if (isPrivate && providedPassword) {
-    const storedPassword = roomPasswords.get(roomId);
-
-    // Если пароль не совпадает
-    if (storedPassword !== providedPassword) {
-      return res.status(403).send('Неверный пароль для доступа в комнату');
-    }
-  } else if (isPrivate && !providedPassword) {
-    // Если комната приватная, но пароль не предоставлен
-    return res.status(403).send('Для доступа в приватную комнату требуется пароль');
+  if (!/^[a-zA-Z0-9_-]{1,50}$/.test(roomId) || 'password' in req.query) {
+    return res.status(400).send('Войдите через форму на главной странице.');
   }
-
-  res.render("room", { roomId: roomId });
+  // Доступ к комнате проверяется при BE-join-room. Страница не содержит данных участников.
+  res.render("room", { roomId, localDemo });
 });
 
 // ==========================================
@@ -153,7 +151,7 @@ io.on('connection', (socket) => {
    */
   socket.on('BE-check-user', ({ roomId, userName }) => {
     // Валидация данных
-    if (!roomId || !userName) {
+    if (!roomId || typeof userName !== 'string' || !userName.trim()) {
       socket.emit('FE-error-user-exist', { error: true });
       return;
     }
@@ -165,7 +163,7 @@ io.on('connection', (socket) => {
     }
 
     // Проверка комнаты
-    if (!validator.isUUID(roomId) && !validator.isAlphanumeric(roomId) || roomId.length > 50) {
+    if (typeof roomId !== 'string' || !/^[a-zA-Z0-9_-]{1,50}$/.test(roomId)) {
       socket.emit('FE-error-user-exist', { error: true });
       return;
     }
@@ -193,7 +191,7 @@ io.on('connection', (socket) => {
    */
   socket.on('BE-join-room', ({ roomId, userName, password }) => {
     // Валидация данных пользователя
-    if (!roomId || !userName) {
+    if (!roomId || typeof userName !== 'string' || !userName.trim()) {
       socket.emit('FE-error', { error: 'Недостаточно данных для присоединения к комнате' });
       return;
     }
@@ -205,7 +203,7 @@ io.on('connection', (socket) => {
     }
 
     // Проверка комнаты
-    if (!validator.isUUID(roomId) && !validator.isAlphanumeric(roomId) || roomId.length > 50) {
+    if (typeof roomId !== 'string' || !/^[a-zA-Z0-9_-]{1,50}$/.test(roomId)) {
       socket.emit('FE-error', { error: 'Некорректный ID комнаты' });
       return;
     }
@@ -218,10 +216,9 @@ io.on('connection', (socket) => {
         socket.emit('FE-error', { error: 'Неверный пароль для приватной комнаты' });
         return;
       }
-    } else if (password) {
-      // Если комната еще не существует и пароль передан, сохраняем его (для новой приватной комнаты)
-      // roomPasswords.set(roomId, password);
-      console.log(`🔒 Пароль для новой приватной комнаты будет установлен: ${roomId}`);
+    } else if (password && io.sockets.adapter.rooms.has(roomId)) {
+      socket.emit('FE-error', { error: 'Эта комната уже открыта без пароля' });
+      return;
     }
 
     // Экранируем имя пользователя
@@ -280,8 +277,8 @@ io.on('connection', (socket) => {
     console.log(`📤 Отправляем FE-user-join с ${users.length} участниками`);
     console.log('   Список:', users.map(u => `${u.info.userName} (${u.userId})`));
 
-    // Отправляем список участников новому пользователю (broadcast НЕ отправляет самому себе!)
-    socket.broadcast.to(roomId).emit('FE-user-join', users);
+    // Новый участник инициирует соединения с теми, кто уже в комнате.
+    socket.emit('FE-user-join', users);
 
     // Очищаем таймер отключения (если был)
     if (disconnectTimer) {
@@ -293,7 +290,7 @@ io.on('connection', (socket) => {
   /**
    * Обработка исходящего звонка от пользователя другому участнику
    */
-  socket.on('BE-call-user', ({ userToCall, from, signal }) => {
+  socket.on('BE-call-user', ({ userToCall, signal }) => {
     // Проверяем, что вызов идет внутри одной комнаты
     const caller = socketList[socket.id];
     const callee = socketList[userToCall];
@@ -304,7 +301,7 @@ io.on('connection', (socket) => {
 
     io.to(userToCall).emit('FE-receive-call', {
       signal,
-      from,
+      from: socket.id,
       info: socketList[socket.id]
     });
   });
@@ -331,7 +328,9 @@ io.on('connection', (socket) => {
    * Обработка сообщений чата
    * Пересылка сообщений всем участникам комнаты
    */
-  socket.on('BE-send-message', ({ roomId, msg, sender }) => {
+  socket.on('BE-send-message', ({ roomId, msg }) => {
+    const member = socketList[socket.id];
+    if (!member || member.roomId !== roomId || typeof msg !== 'string') return;
     // Валидация и экранирование сообщения
     if (!validator.isLength(msg, { min: 1, max: 500 })) {
       return; // Отбрасываем слишком короткие или длинные сообщения
@@ -339,7 +338,7 @@ io.on('connection', (socket) => {
 
     // Экранируем HTML/XSS в сообщении и имени отправителя
     const sanitizedMsg = xss(msg);
-    const sanitizedSender = xss(validator.escape(sender));
+    const sanitizedSender = member.userName;
 
     io.to(roomId).emit('FE-receive-message', {
       msg: sanitizedMsg,
@@ -682,15 +681,18 @@ setInterval(() => {
 }, process.env.ROOM_CLEANUP_INTERVAL || 3600000); // По умолчанию раз в час
 
 // Запуск сервера
-http.listen(PORT, () => {
+http.listen(PORT, localDemo ? '127.0.0.1' : undefined, () => {
+  const port = http.address().port;
+  if (localDemo) console.log('Demo http://127.0.0.1:' + port);
+  if (process.send) process.send({ port });
   console.log(`
 ╔═══════════════════════════════════════════╗
 ║   🎥 WebRTC Server (simple-peer)          ║
-║   📡 Port: ${PORT}                          ║
+║   📡 Port: ${port}                          ║
 ║   🌍 Socket.IO: активен                   ║
 ╚═══════════════════════════════════════════╝
   `);
 });
 
 // Подключение keep-alive для поддержания соединения
-require('./keep-alive');
+if (!localDemo) require('./keep-alive');

@@ -16,12 +16,9 @@
 // ==========================================
 
 /**
- * Имя текущего пользователя, получаемое из URL параметров
- * Если не задано - запрашивается у пользователя
- * @type {string}
+ * При входе по приглашению запрашиваем имя.
  */
-const currentUser = new URLSearchParams(window.location.search).get('userName') ||
-                    prompt("Введите ваш никнейм:") || "Аноним";
+const currentUser = joinInfo.userName || prompt("Введите ваш никнейм:") || "Аноним";
 
 /**
  * Массив для хранения WebRTC peer-соединений
@@ -276,6 +273,13 @@ async function initializeRoom() {
 // ==========================================
 
 function setupSocketListeners(stream) {
+  socket.on('FE-error', ({ error }) => {
+    userStream.getTracks().forEach(track => track.stop());
+    socket.disconnect();
+    alert(error);
+    window.location.replace('/');
+  });
+
   socket.on('FE-user-join', (users) => {
     console.log('📥 FE-user-join:', users);
     
@@ -295,7 +299,7 @@ function setupSocketListeners(stream) {
       
       console.log('📞 Создаем peer для:', userId, info.userName);
       
-      const peer = createPeer(userId, socket.id, stream);
+      const peer = createPeer(userId, stream);
       peer.userName = info.userName;
       peer.peerID = userId;
       
@@ -432,28 +436,30 @@ function setupSocketListeners(stream) {
 // WEBRTC PEERS
 // ==========================================
 
-function createPeer(userId, caller, stream) {
+// В локальном демо браузеры находят друг друга без внешних STUN/TURN.
+const peerConfig = localDemo ? { iceServers: [] } : {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
+    { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+    { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
+  ],
+  iceCandidatePoolSize: 10
+};
+
+function createPeer(userId, stream) {
   const peer = new SimplePeer({
     initiator: true,
     trickle: false,
     stream: stream,
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:global.stun.twilio.com:3478' },
-        { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-      ],
-      iceCandidatePoolSize: 10
-    }
+    config: peerConfig
   });
 
   peer.on('signal', (signal) => {
     socket.emit('BE-call-user', {
       userToCall: userId,
-      from: caller,
       signal
     });
   });
@@ -466,20 +472,6 @@ function createPeer(userId, caller, stream) {
     video.playsInline = true;
     
     addParticipant(video, peer.userName, userId, false);
-    
-    // Проверяем статус камеры
-    const hasVideo = userVideoAudio[peer.userName]?.video ?? true;
-    if (!hasVideo) {
-      setTimeout(() => {
-        const container = document.querySelector(`[data-peer-id="${userId}"]`);
-        if (container) {
-          const avatar = container.querySelector('.video-avatar');
-          const videoEl = container.querySelector('video');
-          if (avatar) avatar.classList.remove('hidden');
-          if (videoEl) videoEl.classList.add('camera-off');
-        }
-      }, 100);
-    }
   });
 
   // ✅ УЛУЧШЕННАЯ ОБРАБОТКА ОШИБОК
@@ -522,17 +514,7 @@ function addPeer(incomingSignal, callerId, stream) {
     initiator: false,
     trickle: false,
     stream: stream,
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:global.stun.twilio.com:3478' },
-        { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-        { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
-      ],
-      iceCandidatePoolSize: 10
-    }
+    config: peerConfig
   });
 
   peer.on('signal', (signal) => {
@@ -547,19 +529,6 @@ function addPeer(incomingSignal, callerId, stream) {
     video.playsInline = true;
     
     addParticipant(video, peer.userName, callerId, false);
-    
-    const hasVideo = userVideoAudio[peer.userName]?.video ?? true;
-    if (!hasVideo) {
-      setTimeout(() => {
-        const container = document.querySelector(`[data-peer-id="${callerId}"]`);
-        if (container) {
-          const avatar = container.querySelector('.video-avatar');
-          const videoEl = container.querySelector('video');
-          if (avatar) avatar.classList.remove('hidden');
-          if (videoEl) videoEl.classList.add('camera-off');
-        }
-      }, 100);
-    }
   });
 
   // ✅ УЛУЧШЕННАЯ ОБРАБОТКА ОШИБОК
@@ -632,7 +601,7 @@ function addParticipant(video, userName, peerId, isLocal) {
   avatar.textContent = getInitial(userName);
 
   // Определяем статус камеры и скрываем аватар если камера включена
-  const cameraEnabled = isLocal ? userVideoAudio.localUser.video : true;
+  const cameraEnabled = isLocal ? userVideoAudio.localUser.video : userVideoAudio[userName]?.video;
   if (cameraEnabled) {
     avatar.classList.add('hidden');
   }
@@ -952,7 +921,7 @@ function stopScreenShare() {
 // ==========================================
 
 document.getElementById("inviteButton")?.addEventListener("click", () => {
-  const roomUrl = `${window.location.origin}/room/${ROOM_ID}`;
+  const roomUrl = `${window.location.origin}/room/${ROOM_ID}${isPrivate ? '?private=true' : ''}`;
   
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(roomUrl)
@@ -1165,9 +1134,7 @@ function addConnectionIndicator() {
     const indicatorContainer = document.createElement('div');
     indicatorContainer.id = 'connection-indicator-container';
     indicatorContainer.style.cssText = `
-      position: absolute;
-      top: 10px;
-      right: 10px;
+      position: relative;
       display: flex;
       align-items: center;
       gap: 8px;

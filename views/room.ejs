@@ -11,21 +11,13 @@
   <!-- Стили приложения -->
   <link rel="stylesheet" href="/style.css" />
 
-  <!-- Иконки Font Awesome -->
-  <!-- ✅ Font Awesome с fallback -->
-  <link
-    rel="stylesheet"
-    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-    crossorigin="anonymous"
-    referrerpolicy="no-referrer"
-    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css';"
-  />
+  <link rel="stylesheet" href="/icons/css/all.min.css" />
 </head>
 <body>
   <!-- Заголовок с информацией о комнате -->
   <header class="header">
     <div class="logo">
-      <h3>🎥 Video Conference</h3>
+      <h3>WebRTC Calls</h3>
     </div>
     <div class="room-info">
       <i class="fas fa-door-open"></i>
@@ -114,30 +106,25 @@
 
   <!-- Скрипты для WebRTC функциональности -->
   <!-- Socket.IO для реального времени взаимодействия -->
-  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="/socket.io/socket.io.min.js"></script>
 
   <!-- Simple Peer для WebRTC соединений -->
-  <script src="https://unpkg.com/simple-peer@9.11.0/simplepeer.min.js"></script>
+  <script src="/simplepeer.min.js"></script>
 
   <!-- Инициализация переменных для комнаты -->
   <script>
-    // Валидация и очистка roomId
-    const RAW_ROOM_ID = "<%= roomId %>";
-    // Проверяем, что roomId состоит только из допустимых символов
-    const roomId = /^[a-zA-Z0-9_-]+$/.test(RAW_ROOM_ID) ? RAW_ROOM_ID : 'invalid-room';
-
-    // Получаем параметры из URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const isPrivate = urlParams.get('private') === 'true';
-    const password = urlParams.get('password');
+    const ROOM_ID = "<%= roomId %>";
+    const localDemo = <%= localDemo %>;
+    const joinKey = 'join:' + ROOM_ID;
+    const joinInfo = JSON.parse(sessionStorage.getItem(joinKey) || '{}');
+    sessionStorage.removeItem(joinKey);
+    const isPrivate = new URLSearchParams(location.search).get('private') === 'true';
+    const password = isPrivate ? joinInfo.password || prompt('Пароль комнаты') : '';
     const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-
-    console.log('🔧 ID комнаты:', roomId);
-    console.log('🔒 Приватная комната:', isPrivate);
   </script>
 
   <!-- Основной скрипт приложения -->
-  <script src="/script.js"></script>
+  <script src="/script.js" defer></script>
 
   <!-- Модальное окно модерации -->
   <div id="moderationModal" class="modal" style="display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.5);">

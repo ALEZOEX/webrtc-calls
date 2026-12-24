@@ -1,5 +1,4 @@
-# Используем официальный образ Node.js 18 (LTS)
-FROM node:18-alpine
+FROM node:24-alpine
 
 # Устанавливаем рабочую директорию
 WORKDIR /app
@@ -8,7 +7,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Устанавливаем зависимости
-RUN npm install --production --legacy-peer-deps
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # Копируем все файлы проекта
 COPY . .

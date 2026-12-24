@@ -6,15 +6,7 @@
   <title>🎥 WebRTC Calls - Добро пожаловать</title>
   <!-- Стили приложения -->
   <link rel="stylesheet" href="/style.css">
-  <!-- Иконки Font Awesome -->
-  <!-- ✅ Font Awesome с fallback -->
-  <link
-    rel="stylesheet"
-    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
-    crossorigin="anonymous"
-    referrerpolicy="no-referrer"
-    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css';"
-  />
+  <link rel="stylesheet" href="/icons/css/all.min.css" />
   <!-- Favicon -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>📹</text></svg>">
 </head>
@@ -24,7 +16,7 @@
     <!-- Заголовок приложения -->
     <header class="index-header">
       <h1>📹 WebRTC Calls</h1>
-      <p>Видеоконференции нового поколения</p>
+      <p>Создайте комнату или войдите по её коду.</p>
     </header>
 
     <!-- Кнопки действий -->
@@ -90,7 +82,12 @@
 
   <script>
     // ==========================================
-    // ИНДЕКСНАЯ СТРАНИЦА - ЛОГИКА
+    // Данные нужны только для одного перехода в этой вкладке.
+    function enterRoom(roomId, userName, password) {
+      sessionStorage.setItem('join:' + roomId, JSON.stringify({userName, password}));
+      window.location.assign('/room/' + encodeURIComponent(roomId) + (password ? '?private=true' : ''));
+    }
+
     // ==========================================
 
     /**
@@ -166,25 +163,8 @@
         return;
       }
 
-      // Экранируем потенциально опасные символы
-      userName = userName.replace(/[<>'"&]/g, function(match) {
-        return {
-          '<': '&lt;',
-          '>': '&gt;',
-          '"': '&quot;',
-          "'": '&#x27;',
-          '&': '&amp;'
-        }[match];
-      });
-
       if (userName && roomId) {
-        // Формируем URL с параметрами для приватной комнаты
-        let url = `/room/${encodeURIComponent(roomId)}?userName=${encodeURIComponent(userName)}`;
-        if (isPrivate) {
-          url += `&private=true&password=${encodeURIComponent(password)}`;
-        }
-
-        window.location.href = url;
+        enterRoom(roomId, userName, password);
       }
     });
 
@@ -210,30 +190,13 @@
         }
       }
 
-      // Экранируем потенциально опасные символы
-      userName = userName.replace(/[<>'"&]/g, function(match) {
-        return {
-          '<': '&lt;',
-          '>': '&gt;',
-          '"': '&quot;',
-          "'": '&#x27;',
-          '&': '&amp;'
-        }[match];
-      });
-
       if (userName) {
         // Генерация уникального ID комнаты
         const roomId = ([1e7]+-1e3+-4e3+-8e3+-1e11).replace(/[018]/g, c =>
           (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16)
         );
 
-        // Формируем URL с параметрами для приватной комнаты
-        let url = `/room/${roomId}?userName=${encodeURIComponent(userName)}`;
-        if (isPrivate) {
-          url += `&private=true&password=${encodeURIComponent(password)}`;
-        }
-
-        window.location.href = url;
+        enterRoom(roomId, userName, password);
       }
     });
   </script>
